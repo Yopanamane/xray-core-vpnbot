@@ -212,6 +212,7 @@ type SplitHTTPConfig struct {
 	Path                 string            `json:"path"`
 	Mode                 string            `json:"mode"`
 	Headers              map[string]string `json:"headers"`
+	Query                map[string]string `json:"query"`
 	XPaddingBytes        Int32Range        `json:"xPaddingBytes"`
 	XPaddingObfsMode     bool              `json:"xPaddingObfsMode"`
 	XPaddingKey          string            `json:"xPaddingKey"`
@@ -256,6 +257,25 @@ func newRangeConfig(input Int32Range) *splithttp.RangeConfig {
 	}
 }
 
+func appendQueryParamsToPath(path string, params map[string]string) string {
+	if len(params) == 0 {
+		return path
+	}
+	u, err := url.Parse(path)
+	if err != nil {
+		return path
+	}
+	q := u.Query()
+	for k, v := range params {
+		if k == "" {
+			continue
+		}
+		q.Set(k, v)
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
 // Build implements Buildable.
 func (c *SplitHTTPConfig) Build() (proto.Message, error) {
 	if c.Extra != nil {
@@ -268,6 +288,8 @@ func (c *SplitHTTPConfig) Build() (proto.Message, error) {
 		extra.Mode = c.Mode
 		c = &extra
 	}
+
+	c.Path = appendQueryParamsToPath(c.Path, c.Query)
 
 	switch c.Mode {
 	case "":

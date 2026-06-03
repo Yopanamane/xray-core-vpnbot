@@ -8,6 +8,7 @@ import (
 	. "github.com/xtls/xray-core/infra/conf"
 	"github.com/xtls/xray-core/transport/internet"
 	finalmaskcustom "github.com/xtls/xray-core/transport/internet/finalmask/header/custom"
+	"github.com/xtls/xray-core/transport/internet/splithttp"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -272,6 +273,37 @@ func TestHeaderCustomUDPBuildRejectsInvalidVariableNames(t *testing.T) {
 	}`)
 	if err == nil || !strings.Contains(err.Error(), "invalid variable name") {
 		t.Fatalf("expected invalid variable name rejection, got %v", err)
+	}
+}
+
+func TestSplitHTTPConfigBuildAppendsQuery(t *testing.T) {
+	parser := loadJSON(func() Buildable { return new(SplitHTTPConfig) })
+
+	msg, err := parser(`{
+		"path": "/edge?existing=1",
+		"query": {
+			"cdn": "beeline",
+			"v": "2"
+		},
+		"sessionIDTable": "base62",
+		"sessionIDLength": "18-24"
+	}`)
+	if err != nil {
+		t.Fatalf("SplitHTTPConfig.Build() error: %v", err)
+	}
+
+	cfg, ok := msg.(*splithttp.Config)
+	if !ok {
+		t.Fatalf("SplitHTTPConfig.Build() = %T, want *splithttp.Config", msg)
+	}
+	if cfg.Path != "/edge?cdn=beeline&existing=1&v=2" {
+		t.Fatalf("path = %q, want query params appended", cfg.Path)
+	}
+	if cfg.SessionIDTable != "base62" {
+		t.Fatalf("sessionIDTable = %q, want base62", cfg.SessionIDTable)
+	}
+	if cfg.SessionIDLength == nil || cfg.SessionIDLength.From != 18 || cfg.SessionIDLength.To != 24 {
+		t.Fatalf("sessionIDLength = %#v, want 18-24", cfg.SessionIDLength)
 	}
 }
 
