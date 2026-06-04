@@ -2,11 +2,25 @@ name: Build and Release
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to upload ZIP assets to. Leave empty to keep workflow artifacts only.
+        required: false
+        default: ""
+      upload_to_release:
+        description: Upload ZIP assets to the release tag above.
+        required: true
+        type: boolean
+        default: false
   release:
     types: [published]
   push:
   pull_request:
     types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  actions: write
 
 jobs:
   check-assets:
@@ -131,8 +145,15 @@ jobs:
             goarch: mips64le
           - goos: linux
             goarch: mipsle
+          # Keenetic/Entware mipsel routers commonly need soft-float.
+          - goos: linux
+            goarch: mipsle
+            gomips: softfloat
           - goos: linux
             goarch: mips
+          - goos: linux
+            goarch: mips
+            gomips: softfloat
           # END MIPS
           # BEGIN PPC
           - goos: linux
@@ -167,7 +188,10 @@ jobs:
       GOOS: ${{ matrix.goos }}
       GOARCH: ${{ matrix.goarch }}
       GOARM: ${{ matrix.goarm }}
+      GOMIPS: ${{ matrix.gomips }}
       CGO_ENABLED: 0
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      UPLOAD_TO_RELEASE: ${{ github.event_name == 'release' || inputs.upload_to_release }}
     steps:
       - name: Checkout codebase
         uses: actions/checkout@v6
@@ -216,9 +240,8 @@ jobs:
           else
             echo 'Building Xray...'
             if [[ ${GOARCH} == 'mips' || ${GOARCH} == 'mipsle' ]]; then
+              echo "Building MIPS with GOMIPS=${GOMIPS:-hardfloat}..."
               go build -o build_assets/xray -trimpath -buildvcs=false -gcflags="-l=4" -ldflags="-X github.com/xtls/xray-core/core.build=${COMMID} -s -w -buildid=" -v ./main
-              echo 'Building soft-float Xray for MIPS/MIPSLE 32-bit...'
-              GOMIPS=softfloat go build -o build_assets/xray_softfloat -trimpath -buildvcs=false -gcflags="-l=4" -ldflags="-X github.com/xtls/xray-core/core.build=${COMMID} -s -w -buildid=" -v ./main
             else
               go build -o build_assets/xray -trimpath -buildvcs=false -gcflags="all=-l=4" -ldflags="-X github.com/xtls/xray-core/core.build=${COMMID} -s -w -buildid=" -v ./main
             fi
@@ -261,7 +284,7 @@ jobs:
           cp ${GITHUB_WORKSPACE}/LICENSE ./build_assets/LICENSE
 
       - name: Create ZIP archive
-        if: github.event_name == 'release'
+        if: env.UPLOAD_TO_RELEASE == 'true' && env.RELEASE_TAG != ''
         shell: bash
         run: |
           pushd build_assets || exit 1
@@ -277,11 +300,11 @@ jobs:
 
       - name: Upload binaries to release
         uses: svenstaro/upload-release-action@v2
-        if: github.event_name == 'release'
+        if: env.UPLOAD_TO_RELEASE == 'true' && env.RELEASE_TAG != ''
         with:
           repo_token: ${{ secrets.GITHUB_TOKEN }}
           file: ./Xray-${{ env.ASSET_NAME }}.zip*
-          tag: ${{ github.ref }}
+          tag: ${{ env.RELEASE_TAG }}
           file_glob: true
 
       - name: Upload files to Artifacts

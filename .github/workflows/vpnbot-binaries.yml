@@ -1,0 +1,150 @@
+name: Build vpnbot binary assets
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to upload assets to. Leave empty to keep workflow artifacts only.
+        required: false
+        default: ""
+      upload_to_release:
+        description: Upload built binaries to the release tag above.
+        required: true
+        type: boolean
+        default: true
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux servers and desktop clients.
+          - asset: linux-amd64
+            goos: linux
+            goarch: amd64
+          - asset: linux-386
+            goos: linux
+            goarch: 386
+          - asset: linux-arm64
+            goos: linux
+            goarch: arm64
+          - asset: linux-armv7
+            goos: linux
+            goarch: arm
+            goarm: "7"
+          - asset: linux-armv6
+            goos: linux
+            goarch: arm
+            goarm: "6"
+          - asset: linux-armv5
+            goos: linux
+            goarch: arm
+            goarm: "5"
+
+          # Routers/OpenWrt/Entware/Keenetic class targets.
+          - asset: linux-mipsle
+            goos: linux
+            goarch: mipsle
+          - asset: linux-mipsle-softfloat
+            goos: linux
+            goarch: mipsle
+            gomips: softfloat
+          - asset: linux-mips
+            goos: linux
+            goarch: mips
+          - asset: linux-mips-softfloat
+            goos: linux
+            goarch: mips
+            gomips: softfloat
+          - asset: linux-mips64le
+            goos: linux
+            goarch: mips64le
+          - asset: linux-mips64
+            goos: linux
+            goarch: mips64
+
+          # v2RayN / desktop cores.
+          - asset: windows-amd64
+            goos: windows
+            goarch: amd64
+            ext: .exe
+          - asset: windows-386
+            goos: windows
+            goarch: 386
+            ext: .exe
+          - asset: windows-arm64
+            goos: windows
+            goarch: arm64
+            ext: .exe
+          - asset: macos-amd64
+            goos: darwin
+            goarch: amd64
+          - asset: macos-arm64
+            goos: darwin
+            goarch: arm64
+
+    env:
+      GOOS: ${{ matrix.goos }}
+      GOARCH: ${{ matrix.goarch }}
+      GOARM: ${{ matrix.goarm }}
+      GOMIPS: ${{ matrix.gomips }}
+      CGO_ENABLED: 0
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      UPLOAD_TO_RELEASE: ${{ github.event_name == 'release' || inputs.upload_to_release }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout codebase
+        uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Get project dependencies
+        run: go mod download
+
+      - name: Build raw binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          COMMID=$(git describe --always --dirty)
+          OUTPUT="dist/xray-${{ matrix.asset }}${{ matrix.ext }}"
+          GCFLAGS="all=-l=4"
+          if [[ "${GOARCH}" == "mips" || "${GOARCH}" == "mipsle" ]]; then
+            GCFLAGS="-l=4"
+          fi
+
+          echo "Building ${OUTPUT}"
+          echo "GOOS=${GOOS} GOARCH=${GOARCH} GOARM=${GOARM:-} GOMIPS=${GOMIPS:-hardfloat}"
+          go build \
+            -o "${OUTPUT}" \
+            -trimpath \
+            -buildvcs=false \
+            -gcflags="${GCFLAGS}" \
+            -ldflags="-X github.com/xtls/xray-core/core.build=${COMMID} -s -w -buildid=" \
+            -v ./main
+          sha256sum "${OUTPUT}" > "${OUTPUT}.sha256"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: xray-${{ matrix.asset }}
+          path: dist/*
+
+      - name: Upload to GitHub release
+        if: env.UPLOAD_TO_RELEASE == 'true' && env.RELEASE_TAG != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release upload "${RELEASE_TAG}" dist/* --repo "${GITHUB_REPOSITORY}" --clobber
