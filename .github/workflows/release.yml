@@ -194,7 +194,7 @@ jobs:
       UPLOAD_TO_RELEASE: ${{ github.event_name == 'release' || inputs.upload_to_release }}
     steps:
       - name: Checkout codebase
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up NDK
         if: matrix.goos == 'android'
